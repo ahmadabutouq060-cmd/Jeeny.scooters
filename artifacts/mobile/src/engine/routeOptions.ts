@@ -1,0 +1,51 @@
+import { assessScooter, type RouteId } from './physics';
+import { nearbyFleet } from './fleet';
+import { endpoint } from './journey';
+import { type FareQuote } from './pricing';
+import type { ResolvedJourney } from './journey';
+import { fareQuote, plannedRoute, type RiderState } from '../state/RiderContext';
+export { bookingCandidates } from '../state/RiderContext';
+
+export interface RouteOption {
+  id: RouteId;
+  route: ResolvedJourney;
+  quote: FareQuote;
+  displayMinutes: string;
+  displayDistance: string;
+  available: boolean;
+  safe: boolean;
+  faster: boolean;
+  cheaper: boolean;
+  equalTime: boolean;
+  equalFare: boolean;
+}
+
+/** Compare the rounded values riders actually see, never hidden precision. */
+export function compareRouteValues<T extends { available: boolean; displayMinutes: string; quote: { fareJod: number } }>(values: T[]) {
+  const connected = values.filter((option) => option.available);
+  const times = connected.map((option) => Number(option.displayMinutes));
+  const fares = connected.map((option) => option.quote.fareJod);
+  const comparable = connected.length > 1;
+  const equalTime = comparable && new Set(times).size === 1;
+  const equalFare = comparable && new Set(fares).size === 1;
+  return values.map((option) => ({
+    ...option,
+    faster: option.available && comparable && !equalTime && Number(option.displayMinutes) === Math.min(...times),
+    cheaper: option.available && comparable && !equalFare && option.quote.fareJod === Math.min(...fares),
+    equalTime: option.available && equalTime,
+    equalFare: option.available && equalFare,
+  }));
+}
+
+export function routeOptions(state: RiderState): RouteOption[] {
+  const candidates = nearbyFleet(state, endpoint(state, 'pickup'));
+  return compareRouteValues(((state.freeRide ? ['A'] : ['A', 'B']) as RouteId[]).map((id) => {
+    const route = plannedRoute(state, id);
+    const quote = fareQuote({ ...state, routeId: id });
+    return {
+      id, route, quote, available: route.available,
+      safe: route.available && candidates.some((scooter) => assessScooter(scooter, route, state.riderWeightKg, state.weather).eligible),
+      displayMinutes: quote.minutes.toFixed(1), displayDistance: quote.distanceKm.toFixed(2),
+    };
+  }));
+}
